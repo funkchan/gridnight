@@ -92,3 +92,38 @@ test('render-report uses the archived ledger read-only and honors CLI cost over 
     rmSync(cwd, { recursive: true, force: true })
   }
 })
+
+test('render-report restricts explicit and discovered journals to local database files', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { resolve } = await import('node:path')
+  const cwd = realpathSync(mkdtempSync(resolve(tmpdir(), 'gridnight-paths-')))
+  const run = (...args: string[]) => spawnSync(process.execPath, [resolve('src/render-report.ts'), ...args], { cwd, encoding: 'utf8' })
+  try {
+    mkdirSync(resolve(cwd, 'runs'))
+    mkdirSync(resolve(cwd, 'state'))
+    const outside = resolve(cwd, 'outside.db')
+    const db = new DatabaseSync(outside)
+    db.exec('CREATE TABLE ledger(entry TEXT)')
+    db.prepare('INSERT INTO ledger VALUES (?)').run(JSON.stringify(entry('start', { plan: [] })))
+    db.close()
+    symlinkSync(outside, resolve(cwd, 'runs/link.db'))
+    for (const path of [outside, 'runs/../outside.db', 'runs/link.db', 'runs/report.html', 'state/bad.db.sqlite', 'runs-extra/test.db']) {
+      expect(run('--db', path).stderr).toContain('Invalid database path')
+    }
+    expect(run('--db', 'FiLe:' + outside).stderr).toContain('File URIs are not allowed')
+    expect(run('--shift-id', 'link').stderr).toContain('Invalid database path')
+    let previous = outside
+    for (const path of ['state/night.db', 'runs/night.db', 'runs/night.sqlite']) {
+      const file = resolve(cwd, path)
+      renameSync(previous, file)
+      expect(run('--shift-id', 'night').status).toBe(0)
+      expect(run('--db', file).status).toBe(0)
+      previous = file
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})

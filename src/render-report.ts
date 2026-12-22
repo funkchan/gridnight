@@ -1,9 +1,26 @@
-import { resolve } from 'node:path'
-import { existsSync } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { shiftId, type Entry } from './journal.ts'
 import { html, parseCost, writeReport } from './report.ts'
+
+function allowedPath(resolved: string) {
+  for (const dir of [resolve('state'), resolve('runs')]) {
+    const local = relative(dir, resolved)
+    if (local.startsWith('..') || isAbsolute(local)) continue
+    const match = /^(?:[a-zA-Z0-9_-]{1,64}[\\/])*[a-zA-Z0-9_-]{1,64}\.(?:db|sqlite)$/.exec(local)
+    if (match) return resolve(dir, match[0])
+  }
+  throw new Error('Invalid database path. Use a .db or .sqlite file under state/ or runs/.')
+}
+
+function journalPath(candidate: string) {
+  if (/^file:/i.test(candidate)) throw new Error('File URIs are not allowed')
+  const local = allowedPath(resolve(candidate))
+  // Check the actual target too, including symlinks in parent directories.
+  return allowedPath(realpathSync(local))
+}
 
 const { values } = parseArgs({
   options: {
@@ -13,9 +30,9 @@ const { values } = parseArgs({
   }
 })
 const id = shiftId(values['shift-id'])
-const path = values.db ?? ['state/' + id + '.db', 'runs/' + id + '.db', 'runs/' + id + '.sqlite'].find(p => existsSync(p))
-if (!path) throw new Error('No journal found. Specify --db <path>.')
-if (resolve(path) === resolve('runs/morning-report.html')) throw new Error('Database cannot be the report output')
+const candidate = values.db ?? ['state/' + id + '.db', 'runs/' + id + '.db', 'runs/' + id + '.sqlite'].find(p => existsSync(p))
+if (!candidate) throw new Error('No journal found. Specify --db <path>.')
+const path = journalPath(candidate)
 const cost = parseCost(values['api-cost-usd'] ?? process.env.GRIDNIGHT_API_COST_USD)
 const db = new DatabaseSync(path, { readOnly: true })
 try {
