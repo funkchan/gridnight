@@ -112,7 +112,7 @@ test('timeline uses real drops, recovery, blocked gate and replay counts', () =>
   expect(page).toMatch(/Sweep 1.*Sweep 2/)
   expect(page).toMatch(/Flagged.*↗ Back/)
   expect(page).toContain('BLOCKED')
-  expect(page).toContain('1 repeated finished probes')
+  expect(page).toContain('1 repeated finished probe ·')
   expect(page).not.toContain('0 repeated finished probes')
   expect(html('Empty')).toContain('NOT RUN')
 })

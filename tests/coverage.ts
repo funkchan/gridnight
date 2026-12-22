@@ -94,7 +94,7 @@ test('fresh generation refreshes only the catalog, with immediate verified recei
   const output = await shift.run()
   assert.match(output, /tirion\/test-branch.*gate PASS.*pull\/2.*subsequent probe passed/)
   const page = readFileSync('runs/morning-report.html', 'utf8')
-  for (const label of ['↗ Back', '1 passed', '1 PRs', '0 repeated finished probes', '2 committed SQLite checkpoints'])
+  for (const label of ['↗ Back', '1 passed', '1 PR<', '0 repeated finished probes', '2 committed SQLite checkpoints'])
     assert.ok(page.includes(label), label)
   data.metadata.generated = 1
   assert.equal(correction(original, await shift.probe(original)), undefined)

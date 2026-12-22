@@ -5,7 +5,7 @@ import { issues, omega, repair, type Agent, type Role, type Task } from './crew.
 import type { Dataset } from './manifest.ts'
 import { scout, type Finding } from './scout.ts'
 import { correction } from './pins.ts'
-import { report, html } from './report.ts'
+import { report, html, writeReport } from './report.ts'
 
 // Preserve the original probe keys across upgrades. Slot 3 is PR verification.
 const verificationSlot = 3
@@ -43,7 +43,7 @@ export class Shift {
     const original = this.db.events.get('start')?.value as { plan: Dataset[] } | undefined
     const body = report(events, original?.plan ?? this.plan)
     publish('runs/morning-report.md', body)
-    publish('runs/morning-report.html', html(body, events))
+    writeReport(html(body, events), events)
     return body
   }
 

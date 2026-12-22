@@ -15,7 +15,8 @@
     "coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-lines=90 --test-coverage-include=\"src/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test tests/coverage.ts",
     "gate": "npm run check && npm run coverage && sonar-scanner -Dsonar.qualitygate.wait=true",
     "preflight": "node src/preflight.ts",
-    "setup:omega": "npm install --no-save --package-lock=false --ignore-scripts @future-agi/omega-core@1.7.0"
+    "setup:omega": "npm install --no-save --package-lock=false --ignore-scripts @future-agi/omega-core@1.7.0",
+    "render-report": "node src/render-report.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.3",

@@ -46,8 +46,18 @@ npm start -- --mode=live --shift-hours 6 --shift-id overnight
 Timed shifts default to live and can push dedicated repair branches and open PRs. Six hourly sweeps produce 462 baseline probes plus retries and verification. The scheduler spaces work within each pass, defers transient 429, 5xx and network errors for 30 then 60 seconds, and finishes outstanding checks even if a sweep overruns. It honors a global two-second minimum between normal requests. For a network-only rehearsal use `npm start -- --mode=dry-run --shift-hours 0.1 --shift-id rehearsal`.
 
 - Follow `tail -f runs/overnight.log`. The matching JSONL has UTC, Eastern local time, checkpoint key and payload. Eastern time follows daylight saving automatically.
-- Open `runs/morning-report.html` or read `runs/morning-report.md`. Both update after each sweep and at exit. After shutdown, `npm run report -- --shift-id overnight` regenerates the digest. The common digest names are overwritten by later shifts. Preserve the evidence before another run.
+- Open `runs/morning-report.html` or read `runs/morning-report.md`. Both update after each sweep and at exit. After shutdown, `npm run render-report` regenerates only the HTML using a read-only connection to the recorded plan and events. The common digest names are overwritten by later shifts. Preserve the evidence before another run.
 - Archive the logs securely. The SQLite journal and run files are ignored by Git. Review logs for sensitive provider output before sharing. The original Phase 1 database is reserved.
+
+## Re-render a completed shift
+
+```sh
+npm run render-report
+npm run render-report -- --api-cost-usd 0.21
+npm run render-report -- --db runs/archived.sqlite
+```
+
+The renderer writes only `runs/morning-report.html`. It looks for `state/overnight.db`, then `runs/overnight.db` or `runs/overnight.sqlite`. Select another name with `--shift-id`, or use `--db` to select an exact path. No probes, preflight, model calls, or log rewrites run. The optional total is supplied by the operator. The CLI overrides `GRIDNIGHT_API_COST_USD`. Without either, the report displays **Not recorded**. The self-contained page includes a downloadable JSON copy of the operational evidence. Review it before sharing.
 
 ## Judge's pull-the-plug drill
 
