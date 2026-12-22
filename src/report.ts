@@ -62,6 +62,17 @@ function incidentList(failures: Result[], now: Map<string, Result>) {
   return [...incidents].map(([label, count]) => '- ' + count + '× ' + label)
 }
 
+function connectivity(events: Entry[]) {
+  const blips = events.filter(e => e.key.startsWith('network_blip/'))
+  const recovered = new Map(events.filter(e => e.key.startsWith('resumed/')).map(e => [e.key.slice(8), e.utc]))
+  return [blips.length + (blips.length === 1 ? ' network blip' : ' network blips'), ...blips.map(e => {
+    const { service, error } = e.value as { service: string; error: string }
+    const end = recovered.get(e.key)
+    return '- network_blip · ' + service + ' · ' + error + ' · ' + e.utc +
+      (end ? ' → resumed ' + end : ' → recovery unconfirmed')
+  })]
+}
+
 export function report(events: Entry[], plan: Dataset[]) {
   const find = (key: string) => events.find(e => e.key === key)
   const start = find('start'), end = find('end'), last = end ?? events.at(-1)
@@ -98,11 +109,12 @@ export function report(events: Entry[], plan: Dataset[]) {
     '', [...now.values()].filter(healthy).length + '/' + plan.length + ' healthy now · ' + failures.length + ' failed observations, including recovered incidents.',
     '', [...now.values()].filter(r => r.timestamp).length + ' of ' + now.size + ' latest probes supplied a freshness timestamp.',
     '', '## Three moves before the second cup', ...queue.slice(0, 3).map((q, i) => (i + 1) + '. ' + q),
+    '', '## Overnight connectivity', ...connectivity(events),
     '', '## Coverage / first observation vs latest', ...table(plan, first, now, 'protocol'),
     '', '## What broke and what came back',
     ...incidentList(failures, now),
     ...warnings.map(e => '- ' + e.key + ' · ' + e.value),
-    ...(!failures.length && !warnings.length ? ['No failures recorded so far.'] : []),
+    ...(!failures.length && !warnings.length && !events.some(e => e.key.startsWith('network_blip/')) ? ['No failures recorded so far.'] : []),
     '', '## Tirion / gate receipts', ...(repairs.length ? repairs : ['No repairs attempted.']),
     ...issues.map(i => '- Open at start · ' + i.key + ' ' + i.rule + ' ' + i.component),
     '', '## Publisher health', ...table(plan, first, now, 'publisher'),

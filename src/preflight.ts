@@ -1,3 +1,4 @@
+import { retry } from './network.ts'
 import { command, issues, omega, sonarHost } from './crew.ts'
 import { pathToFileURL } from 'node:url'
 
@@ -12,7 +13,7 @@ export async function preflight(run = command, agent = omega, search = issues) {
     ['git', 'ls-remote', '--exit-code', 'origin', 'refs/heads/main']
   ]
   for (const [bin, ...args] of checks) {
-    try { run(bin!, args) } catch { failures.push([bin, ...args].join(' ') + ' unavailable') }
+    try { await retry(() => run(bin!, args)) } catch { failures.push([bin, ...args].join(' ') + ' unavailable') }
   }
   try {
     if (run('git', ['status', '--porcelain'])) failures.push('Commit work before starting live mode')
@@ -20,9 +21,9 @@ export async function preflight(run = command, agent = omega, search = issues) {
       failures.push('Check origin')
   } catch { failures.push('Git checkout unavailable') }
   if (host && process.env.SONAR_TOKEN) {
-    try { await search() } catch { failures.push('SonarCloud issue read failed') }
+    try { await retry(search) } catch { failures.push('SonarCloud issue read failed') }
   }
-  try { await agent('Scout', 'Reply ready') } catch { failures.push('Omega unavailable. Run npm run setup:omega and check provider credentials.') }
+  try { await retry(() => agent('Scout', 'Reply ready')) } catch { failures.push('Omega unavailable. Run npm run setup:omega and check provider credentials.') }
   if (failures.length) throw new Error(failures.join('\n'))
 }
 

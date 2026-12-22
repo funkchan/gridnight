@@ -1,3 +1,4 @@
+import { signal } from './network.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -38,8 +39,9 @@ export function command(program: string, args: string[], cwd = process.cwd()) {
       cwd, env, encoding: 'utf8', timeout: 600000, killSignal: 'SIGKILL',
       stdio: ['ignore', 'pipe', 'pipe']
     }).trim()
-  } catch {
-    throw new Error(program + ' ' + args[0] + ' failed or timed out')
+  } catch (error) {
+    const reason = signal(error)
+    throw new Error(program + ' ' + args[0] + ' failed' + (reason ? ' (' + reason + ')' : ''))
   }
 }
 
@@ -153,7 +155,10 @@ export function repair(db: Journal, task: Task, execute = command, launch = laun
         if (taskId) record('analysis', () => taskId)
       }
       return 'PASS'
-    } catch { return 'BLOCKED (rejected or scanner unavailable)' }
+    } catch (error) {
+      if (signal(error)) throw error
+      return 'BLOCKED (rejected or scanner unavailable)'
+    }
   })
   if (gate !== 'PASS') throw new Error(gate)
   clean()

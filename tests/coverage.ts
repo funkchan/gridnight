@@ -252,3 +252,72 @@ test('six-hour virtual clock never spins or replays a completed sweep', async t 
   assert.ok(ms - start >= 21600000)
   assert.equal([...db.events.keys()].filter(k => k.startsWith('done/')).length, 18)
 })
+
+test('exhausted network calls recover independently in the next sweep', async t => {
+  const db = setup(t)
+  const shift = new Shift(db, [job], { live: true, hours: 2 })
+  let ms = Date.now()
+  db.clock = () => ms
+  shift.wait = async delay => { ms += delay }
+  let probes = 0
+  let reads = 0
+  shift.readIssues = async () => {
+    if (++reads <= 4) throw new Error('Sonar issues HTTP 503')
+    return []
+  }
+  shift.probe = async () => {
+    if (++probes <= 4) throw new Error('ENOTFOUND')
+    return []
+  }
+  shift.agent = async role => role
+  const output = await shift.run()
+  assert.equal(probes, 5)
+  assert.equal(reads, 5)
+  assert.match(output, /2 network blips/)
+  const page = readFileSync('runs/morning-report.html', 'utf8')
+  assert.match(page, /network_blip · SonarCloud · 503 .*resumed/)
+  assert.match(page, /network_blip · probe\/37183 · ENOTFOUND .*resumed/)
+  const resumed = [...db.events.values()].filter(e => e.key.startsWith('resumed/'))
+  assert.equal(resumed.length, 2)
+  for (const event of resumed) {
+    const value = event.value as { startedAt: string; recoveredAt: string }
+    assert.ok(value.recoveredAt > value.startedAt)
+  }
+  await shift.run()
+  assert.equal(probes, 5)
+})
+
+test('unexpected transient failure at cycle boundary waits until the next interval', async t => {
+  const db = setup(t)
+  const shift = new Shift(db, [job], { live: false, hours: 2 })
+  let ms = Date.now()
+  db.clock = () => ms
+  shift.wait = async delay => { ms += delay }
+  const calls: number[] = []
+  shift.sweep = async index => {
+    calls.push(ms)
+    if (!index) throw new Error('ECONNRESET')
+  }
+  assert.match(await shift.run(), /cycle · ECONNRESET .*resumed/)
+  assert.equal(calls[1]! - calls[0]!, 3600000)
+})
+
+test('open outage survives SQLite restart and resolves exactly once', async t => {
+  setup(t)
+  const first = new Journal('resume')
+  const initial = new Shift(first, [job], { live: true, hours: 0 })
+  assert.match(initial.snapshot(), /0 network blips/)
+  initial.wait = async () => {}
+  initial.agent = async () => { throw new Error('Omega timeout') }
+  await initial.ask('Scout', 'before', {})
+  assert.match(initial.snapshot(), /recovery unconfirmed/)
+  first.db.close()
+  const second = new Journal('resume')
+  t.after(() => second.db.close())
+  const next = new Shift(second, [job], { live: true, hours: 0 })
+  next.agent = async () => 'ok'
+  await next.ask('Scout', 'after', {})
+  await next.ask('Scout', 'later', {})
+  assert.equal([...second.events.keys()].filter(k => k.startsWith('resumed/')).length, 1)
+  assert.match(next.snapshot(), /network_blip · Omega · timeout .*resumed/)
+})
