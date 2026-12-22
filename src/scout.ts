@@ -76,6 +76,21 @@ async function checkRange(res: Response) {
   readHeader(header.subarray(0, size))
 }
 
+// Only consider alternate labels after the body passes the same GeoJSON checks.
+export const alternateTypes = new Set(['text/json', 'application/octet-stream', 'application/x-geojson'])
+const geoTypes = new Set(['application/json', 'application/geo+json', 'application/vnd.geo+json', 'application/geojson', 'text/plain'])
+
+function checkAge(job: Dataset, timestamp: number, findings: Finding[]) {
+  if (!Number.isFinite(timestamp)) return
+  const observed = new Date(timestamp).toISOString()
+  if (Date.now() - timestamp > job.freshnessSlaDays * 86400000) {
+    findings.push({ kind: 'stale', expected: job.freshnessSlaDays + ' days', observed })
+  } else if (job.catalogTimestamp && timestamp <= Date.now() && timestamp - Date.parse(job.catalogTimestamp) >= 3600000) {
+    // Hourly catalog snapshot, independent of the provider's freshness SLA.
+    findings.push({ kind: 'catalog', expected: job.catalogTimestamp, observed })
+  }
+}
+
 export async function scout(job: Dataset, request = fetch, onTimestamp?: (iso: string) => void): Promise<Finding[]> {
   if (new URL(job.url).protocol !== 'https:') throw new Error('HTTPS required')
   const tiles = job.protocol === 'PMTiles'
@@ -92,14 +107,15 @@ export async function scout(job: Dataset, request = fetch, onTimestamp?: (iso: s
     await checkRange(res)
   } else {
     const mime = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-    if (!mime || !['application/json', 'application/geo+json', 'application/vnd.geo+json', 'application/geojson', 'text/plain'].includes(mime))
+    if (!mime || !(geoTypes.has(mime) || alternateTypes.has(mime)))
       return [{ kind: 'content-type', expected: 'GeoJSON', observed: mime ?? 'missing' }]
     const data = await res.json() as Collection
     findings = differ(job, data)
+    if (alternateTypes.has(mime) && mime !== job.contentType)
+      findings.push({ kind: 'content-type', expected: 'GeoJSON', observed: mime })
     timestamp = data.metadata?.generated ?? timestamp
   }
   if (Number.isFinite(timestamp)) onTimestamp?.(new Date(timestamp).toISOString())
-  if (Date.now() - timestamp > job.freshnessSlaDays * 86400000)
-    findings.push({ kind: 'stale', expected: job.freshnessSlaDays + ' days', observed: new Date(timestamp).toISOString() })
+  checkAge(job, timestamp, findings)
   return findings
 }

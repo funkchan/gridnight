@@ -31,9 +31,11 @@ export class Shift {
   }
 
   snapshot() {
-    const body = report([...this.db.events.values()], this.plan)
+    const events = [...this.db.events.values()]
+    const original = this.db.events.get('start')?.value as { plan: Dataset[] } | undefined
+    const body = report(events, original?.plan ?? this.plan)
     publish('runs/morning-report.md', body)
-    publish('runs/morning-report.html', html(body))
+    publish('runs/morning-report.html', html(body, events))
     return body
   }
 
@@ -54,14 +56,16 @@ export class Shift {
   }
 
   async triage(job: Dataset, result: Result, key: string) {
-    if (!this.options.live) return
+    if (!this.options.live || result.verification) return
     const note = await this.ask('Scout', key, { publisher: job.publisher, dataset: job.name, result })
     if (!result.error && !result.findings.length) return
     const diagnosis = await this.ask('Diagnoser', key, { result, note })
     const pin = correction(job, result.findings)
     if (!pin || diagnosis.startsWith('Omega ') || note.startsWith('Omega ')) return
     this.db.once('candidate/' + job.id, () => pin)
-    await this.handoff({ id: job.id, brief: diagnosis, pin })
+    const patch = pin.catalogTimestamp && pin.catalogTimestamp !== job.catalogTimestamp
+      ? { catalog: pin.catalogTimestamp } : { pin }
+    await this.handoff({ id: job.id, brief: diagnosis, ...patch })
   }
 
   async check(job: Dataset, sweep: number, attempt: number) {
@@ -80,6 +84,11 @@ export class Shift {
       } catch (error) { return { ...base, findings: [], error: problem(error) } }
     })
     await this.triage(job, result, key)
+    const outcome = this.db.events.get('outcome/' + job.id)?.value
+    if (!result.verification && String(outcome).startsWith('https://github.com/')) {
+      await this.wait(2000)
+      await this.check(job, sweep, 3)
+    }
     this.db.save('done/' + key, result)
     return result
   }
@@ -99,14 +108,6 @@ export class Shift {
       last = Math.max(last, stamp)
       if (period && attempt < 2 && /timeout|timed out|fetch failed|HTTP (429|5\d\d)/i.test(result.error))
         queue.push({ job, due: stamp + 30000 * 2 ** attempt, attempt: attempt + 1 })
-    }
-    for (const job of this.plan) {
-      const published = String(this.db.events.get('outcome/' + job.id)?.value).startsWith('https://github.com/')
-      const original = this.db.events.get('probe/' + index + '/' + job.id + '/0')?.value as Result
-      if (published && !original.verification && !this.db.events.has('done/' + index + '/' + job.id + '/3')) {
-        await this.wait(2000)
-        await this.check(job, index, 3)
-      }
     }
     this.db.once('sweep/' + index, () => true)
     this.snapshot()

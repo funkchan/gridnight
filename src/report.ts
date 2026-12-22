@@ -22,10 +22,12 @@ function receipts(events: Entry[], results: Result[]) {
   const ids = new Set(events.filter(e => /^(repair|outcome)\//.test(e.key)).map(e => e.key.split('/')[1]!))
   return [...ids].map(id => {
     const get = (part: string) => lookup.get('repair/' + id + '/' + part)
-    const probe = results.findLast(r => r.id === id && r.verification)
+    const probe = results.find(r => r.id === id && r.verification)
     const verdict = probe ? (healthy(probe) ? 'subsequent probe passed' : 'probe failed ' + summary(probe)) : 'unverified'
-    return '- ' + id + ' · ' + (get('commit') ?? 'no commit') + ' · gate ' + (get('gate') ?? 'not reached') +
-      (get('analysis') ? ' · Sonar task ' + get('analysis') : '') + ' · ' + (lookup.get('outcome/' + id) ?? 'in progress') + ' · ' + verdict
+    return '- ' + id + ' · ' + (get('intent') ?? 'no branch') + ' · ' + (get('commit') ?? 'no commit') +
+      ' · ' + (get('host') ?? 'SonarQube') + ' gate ' + (get('gate') ?? 'not reached') +
+      (get('analysis') ? ' · Sonar task ' + get('analysis') : '') + ' · ' + (get('pr') ?? lookup.get('outcome/' + id) ?? 'in progress') +
+      ' · ' + (id.startsWith('sonar-') ? 'source issue; no dataset probe' : 'live re-probe: ' + verdict)
   })
 }
 
@@ -45,8 +47,10 @@ function audit(events: Entry[]) {
   }
   const latest = sessions.at(-1)
   const seconds = latest ? Math.floor((Date.parse(events.at(-1)!.utc) - Date.parse(latest.utc)) / 1000) : 0
-  return Math.max(0, sessions.length - 1) + ' restarts · ' + seconds + ' s in latest session · ' + duplicates +
+  const restarts = Math.max(0, sessions.length - 1)
+  const text = restarts + ' restarts · ' + seconds + ' s in latest session · ' + duplicates +
     ' repeated finished probes · ' + interrupted + ' interrupted retries · ' + done.size + ' committed checkpoints'
+  return { restarts, duplicates, checkpoints: done.size, text }
 }
 
 function incidentList(failures: Result[], now: Map<string, Result>) {
@@ -89,7 +93,7 @@ export function report(events: Entry[], plan: Dataset[]) {
     '# Gridnight / Morning report', '',
     (config?.live ? 'LIVE' : 'DRY RUN') + ' · ' + (end ? 'Closed' : 'In progress') + ' · ' + (find('Reporter/digest')?.value ?? 'Coffee is ready. Check the red flags first.'),
     '', 'Start ' + time(start), '', 'Last event ' + time(last), '',
-    (elapsed / 3600).toFixed(3) + ' h elapsed · ' + audit(events),
+    (elapsed / 3600).toFixed(3) + ' h elapsed · ' + audit(events).text,
     '', now.size + ' datasets checked across ' + new Set(checked.map(j => j.publisher)).size + ' publishers · ' + results.length + ' probes · ' + (plan.length - now.size) + ' unchecked',
     '', [...now.values()].filter(healthy).length + '/' + plan.length + ' healthy now · ' + failures.length + ' failed observations, including recovered incidents.',
     '', [...now.values()].filter(r => r.timestamp).length + ' of ' + now.size + ' latest probes supplied a freshness timestamp.',
@@ -106,20 +110,80 @@ export function report(events: Entry[], plan: Dataset[]) {
   ].join('\n').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-export function html(markdown: string) {
-  const safe = markdown.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const body = safe.split('\n## ').map((part) => {
+function escapeHtml(text: string) {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+function timeline(results: Result[]) {
+  const sweeps = [...new Set(results.map(r => r.sweep))].sort((a, b) => a - b)
+  const incidents = new Set(results.filter(r => !healthy(r)).map(r => r.id))
+  const columns = sweeps.map(s => {
+    const observations = results.filter(r => r.sweep === s)
+    const latest = new Map(observations.map(r => [r.id, r]))
+    const failed = new Set(observations.filter(r => !healthy(r)).map(r => r.id))
+    const count = [...latest.values()].filter(healthy).length
+    const heading = `<th scope="col">Sweep ${s + 1}<br>${count}/${latest.size}</th>`
+    return { heading, latest, failed }
+  })
+  const rows = [...incidents].map(id => {
+    let down = false
+    const cells = columns.map(({ latest, failed }) => {
+      const result = latest.get(id)
+      if (!result) return '<td>—</td>'
+      const recovered = down || failed.has(id)
+      down = !healthy(result)
+      if (down) return '<td class="red">Flagged</td>'
+      return recovered ? '<td class="mint">↗ Back</td>' : '<td>OK</td>'
+    })
+    return `<tr><th scope="row">${escapeHtml(id)}</th>${cells.join('')}</tr>`
+  })
+  return `<section class="wide"><h2>Sweep-by-sweep uptime</h2>
+    <p>Healthy / checked at the last attempt. Only flagged endpoints are listed. ↗ Back includes same-sweep recoveries.</p>
+    <div class="scroll"><table><thead><tr><th>Endpoint</th>${columns.map(c => c.heading).join('')}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>${rows.length ? '' : '<p>No incidents recorded.</p>'}</section>`
+}
+
+function cards(events: Entry[]) {
+  const results = events.filter(e => e.key.startsWith('probe/')).map(e => e.value as Result)
+  const gates = events.filter(e => e.key.endsWith('/gate') && e.key.startsWith('repair/'))
+  const passed = gates.filter(e => e.value === 'PASS').length
+  const prs = events.filter(e => e.key.startsWith('repair/') && e.key.endsWith('/pr')).length
+  const attempted = receipts(events, results).length
+  const blocked = gates.length - passed
+  let status = 'NOT RUN'
+  if (passed) status = 'PASS'
+  if (blocked) status = 'BLOCKED'
+  const proof = audit(events)
+  return `${timeline(results)}<section><h2>SonarQube Quality Gate</h2>
+    <strong class="badge ${blocked ? 'red' : status.toLowerCase()}">${status}</strong>
+    <p>${passed} passed · ${blocked} blocked · ${attempted - gates.length} not reached</p>
+    <a href="#receipts">Tirion / gate receipts</a> · ${attempted} handoffs · ${prs} PRs</section>
+    <section><h2>Crash Recovery</h2><strong class="badge ${proof.duplicates ? 'red' : ''}">${proof.duplicates} repeated finished probes</strong>
+    <p>${proof.restarts} restarts · ${proof.checkpoints} committed SQLite checkpoints</p>
+    ${proof.restarts ? 'Counts from the shift journal.' : 'No restart observed this shift.'}</section>`
+}
+
+export function html(markdown: string, events: Entry[] = []) {
+  const safe = escapeHtml(markdown)
+  const body = safe.split('\n## ').map((part, index) => {
     const [title, ...lines] = part.split('\n')
-    return '<section><h2>' + title?.replace('# ', '') + '</h2><pre>' + lines.filter(l => l !== '~~~').join('\n') + '</pre></section>'
+    const attr = title === 'Tirion / gate receipts' ? ' id="receipts"' : ''
+    const style = lines.includes('~~~') ? ' class="tabular"' : ''
+    return `<section${attr}><h2>${title?.replace('# ', '')}</h2><pre${style}>${lines.filter(l => l !== '~~~').join('\n')}</pre></section>` +
+      (index === 0 ? cards(events) : '')
   }).join('')
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Gridnight · Morning report</title><style>
 body{margin:4vw auto;padding:0 4vw;max-width:1120px;background:#0a1722;color:#e1ebf2;font:16px system-ui}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:18px}
 section{padding:20px;background:#122634;border-radius:12px;min-width:0;border-top:3px solid #63dfc0}
-section:first-child,section:last-child{grid-column:1/-1}section:first-child h2{font-size:32px}
-h2{color:#74efd2;font-size:20px;margin:0}section:nth-child(4) h2{color:#ffbc82}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}section:nth-child(3) pre,section:last-child pre{white-space:pre;overflow:auto}section:nth-child(4) pre,section:last-child pre{max-height:20rem;overflow:auto}
-@media print{main section pre,section:nth-child(4) pre,section:last-child pre{max-height:none}*{color:black!important;background:white!important}}
+section:first-child,section:last-child,.wide{grid-column:1/-1}section:first-child h2{font-size:32px}
+h2,a{color:#74efd2}h2{font-size:20px;margin:0}p{line-height:1.5;color:#bfd2df}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}.tabular{white-space:pre}
+pre,.scroll{max-height:20rem;overflow:auto}table{width:100%;border-spacing:4px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 10px;background:#1b3849;border-radius:5px;text-align:center;white-space:nowrap}th:first-child{text-align:left}
+thead th{position:sticky;top:0}.badge{display:inline-block;margin-top:16px;padding:7px 12px;border-radius:16px;background:#244659}
+.mint,.badge.pass{background:#155047;color:#adffea}.red{background:#602f37;color:#ffcfbc}
+@media print{pre,.scroll{max-height:none;overflow:visible}*{color:black!important;background:white!important}}
 </style><main>${body}</main></html>`
 }

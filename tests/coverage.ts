@@ -44,8 +44,8 @@ test('two sweeps, retries, handoffs, verified PR, no replay', async t => {
     if (probes === 1) throw new Error('HTTP 503')
     if (probes === 2) throw new Error('timeout')
     if (probes === 4) return [{ kind: 'schema', expected: ['NAME'], observed: ['name', 'GEOID'] }]
-    if (probes === 5) return [{ kind: 'crs', expected: 4326, observed: 3857 }]
-    if (probes === 6) throw new Error('HTTP 404')
+    if (probes === 6) return [{ kind: 'crs', expected: 4326, observed: 3857 }]
+    if (probes === 7) throw new Error('HTTP 404')
     if (j.id === plan[1]?.id) assert.ok(j.fields.includes('name'))
     return []
   }
@@ -69,12 +69,43 @@ test('two sweeps, retries, handoffs, verified PR, no replay', async t => {
   assert.match(readFileSync('runs/test.jsonl', 'utf8'), /"et":/)
 })
 
+test('fresh generation refreshes only the catalog, with immediate verified receipt', async t => {
+  const db = setup(t)
+  const now = Date.now() - 1000
+  const original = { ...job, catalogTimestamp: new Date(now - 7200000).toISOString() }
+  const data = { type: 'FeatureCollection', metadata: { generated: now }, features: [{
+    properties: { NAME: job.name, GEOID: job.id },
+    geometry: { type: 'Polygon', coordinates: [[[-80, 35], [-81, 36], [-80, 36], [-80, 35]]] }
+  }] }
+  const shift = new Shift(db, [original], { live: true, hours: 0 })
+  shift.wait = async () => {}
+  shift.readIssues = async () => []
+  shift.agent = async role => role + ' reviewed'
+  shift.probe = (j, _, stamp) => scout(j, async () => Response.json(data), stamp)
+  shift.fix = (journal, task) => {
+    assert.ok(journal.events.has('Repairer/' + job.id))
+    assert.equal(task.catalog, new Date(now).toISOString())
+    assert.equal(task.pin, undefined)
+    const prefix = 'repair/' + job.id + '/'
+    journal.save(prefix + 'intent', 'tirion/test-branch')
+    journal.save(prefix + 'gate', 'PASS')
+    return journal.save(prefix + 'pr', 'https://github.com/funkchan/gridnight/pull/2')
+  }
+  const output = await shift.run()
+  assert.match(output, /tirion\/test-branch.*gate PASS.*pull\/2.*subsequent probe passed/)
+  const page = readFileSync('runs/morning-report.html', 'utf8')
+  for (const label of ['↗ Back', '1 passed', '1 PRs', '0 repeated finished probes', '2 committed SQLite checkpoints'])
+    assert.ok(page.includes(label), label)
+  data.metadata.generated = 1
+  assert.equal(correction(original, await shift.probe(original)), undefined)
+})
+
 test('offline CLI report and strict option parsing', async t => {
   setup(t)
   process.argv.push('--report')
   t.after(() => { process.argv.pop() })
   const { options } = await import('../src/main.ts')
-  assert.match(readFileSync('runs/morning-report.md', 'utf8'), /59 unchecked/)
+  assert.ok(readFileSync('runs/morning-report.md', 'utf8').includes(manifest.length + ' unchecked'))
   assert.equal(options(['--quick']).live, false)
   assert.equal(options(['--shift-hours', '6']).live, true)
   assert.throws(() => options(['--shift-id', '../bad']))
@@ -122,20 +153,30 @@ test('GIS envelopes, freshness, range, geometry and safe fixes', async () => {
   assert.equal(correction(wrong, [findings[2]!])?.url, 'https://example.org/?outSR=4326')
 })
 
-for (const fail of [true, false]) test('gate enforces publication order and replay safety ' + fail, t => {
+for (const status of ['rejected', 'unknown', 'passed', 'catalog']) test('gate enforces publication order and replay safety ' + status, t => {
   const db = setup(t)
-  const task: Task = { id: job.id, brief: 'case correction', pin: job }
+  const fail = status === 'rejected' || status === 'unknown'
+  process.env.SONAR_HOST_URL = 'https://sonarqube.us'
+  const task: Task = status === 'catalog' ? { id: 'quakes', brief: 'refresh', catalog: new Date().toISOString() }
+    : { id: job.id, brief: 'case correction', pin: job }
+  const source = task.catalog ? 'docs/catalog-health.json' : 'src/pins.json'
   const calls: string[] = []
   let committed = false
   const runner = (program: string, args: string[]) => {
     const op = program + ' ' + args[0]
     calls.push(op)
-    if (program === 'sonar-scanner' && fail) throw new Error('gate red')
+    if (program === 'sonar-scanner') {
+      assert.ok(args.includes('-Dsonar.host.url=https://sonarqube.us'))
+      assert.ok(args.includes('-Dsonar.qualitygate.wait=true'))
+      assert.ok(args.includes('-Dsonar.scm.revision=patched'))
+      if (status === 'rejected') throw new Error('gate red')
+      return status === 'unknown' ? '' : 'QUALITY GATE STATUS: PASSED'
+    }
     if (op === 'git rev-parse') return committed ? 'patched' : 'base'
-    if (op === 'git branch') return 'tirion/gridnight-' + job.id + '-base'
+    if (op === 'git branch') return 'tirion/gridnight-' + task.id + '-base-test'
     if (op === 'git commit') committed = true
-    if (op === 'git diff') return args.includes('--diff-filter=A') ? 'tests/change.test.ts' : 'src/pins.json\ntests/change.test.ts'
-    if (op === 'git show') return args[1]?.startsWith(':') ? JSON.stringify({ [job.id]: job }) : '{}'
+    if (op === 'git diff') return args.includes('--diff-filter=A') ? 'tests/change.test.ts' : source + '\ntests/change.test.ts'
+    if (op === 'git show') return args[1]?.startsWith(':') ? JSON.stringify({ [task.id]: task.catalog ?? job }) : '{}'
     if (op === 'gh pr' && args[1] === 'create') return 'https://github.com/funkchan/gridnight/pull/123'
     return ''
   }
@@ -144,6 +185,7 @@ for (const fail of [true, false]) test('gate enforces publication order and repl
   else assert.match(act(), /pull\/123/)
   if (fail) assert.throws(act, /BLOCKED/)
   else assert.match(act(), /pull\/123/)
+  assert.equal(calls.filter(c => c.startsWith('sonar-scanner ')).length, 1)
   assert.equal(calls.filter(c => c === 'tirion --prompt').length, 1)
   assert.equal(calls.filter(c => c === 'git push').length, fail ? 0 : 1)
   assert.equal(calls.filter(c => c === 'gh pr').length, fail ? 0 : 2)

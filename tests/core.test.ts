@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { manifest } from '../src/manifest.ts'
 import { scout, differ } from '../src/scout.ts'
+import { correction } from '../src/pins.ts'
 import { omega } from '../src/crew.ts'
 import { html, report } from '../src/report.ts'
 import { Journal } from '../src/journal.ts'
@@ -62,6 +63,33 @@ test('distinguishes bad geometry, schema, CRS, stale and wrong county', () => {
     .toEqual(['schema', 'identity', 'crs', 'stale', 'geometry'])
   expect(differ(job, { ...data, features: [{ ...feature, geometry: { type: 'MultiPolygon', coordinates: [feature.geometry.coordinates] } }] })).toEqual([])
 })
+test('Cairt imports are distinct public layers with polygon contracts', () => {
+  expect(new Set(manifest.map(j => j.id)).size).toBe(manifest.length)
+  const layers = manifest.filter(j => j.protocol === 'ArcGIS')
+  expect(new Set(layers.map(j => j.url.split('?')[0]?.toLowerCase())).size).toBe(layers.length)
+  const added = layers.slice(layers.findIndex(j => j.id === 'nc-onemap'))
+  expect(added).toHaveLength(18)
+  for (const j of added) {
+    const url = new URL(j.url)
+    expect(url.origin).toMatch(/^https:\/\/(?:[\w.-]+\.gov|services[1-3]?\.arcgis\.com)$/)
+    expect(url.username + url.password).toBe('')
+    const extra = j.id === 'cook-il' ? ['geometry', 'geometryType', 'inSR'] : []
+    expect([...url.searchParams.keys()]).toEqual(['where', 'outFields', 'outSR', 'f', 'returnGeometry', 'resultRecordCount', ...extra])
+    expect(j.region).toMatch(/^[A-Z]{2}$/)
+    expect(j.fields[0]).toBeTruthy()
+    expect(j.expectedGeometryType).toBe('Polygon')
+  }
+})
+
+test('only valid GeoJSON can earn a scoped MIME correction', async () => {
+  const response = async () => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/octet-stream' } })
+  const fixed = correction(job, await scout(job, response))!
+  expect(fixed.contentType).toBe('application/octet-stream')
+  expect(await scout(fixed, response)).toEqual([])
+  expect(correction(job, [{ kind: 'content-type', expected: 'GeoJSON', observed: 'text/html' }])).toBeUndefined()
+  await expect(scout(job, async () => new Response('bad', { headers: { 'content-type': 'text/json' } }))).rejects.toThrow()
+})
+
 test('live providers cannot silently echo', async () => {
   vi.stubEnv('OMEGA_MODEL', 'echo')
   await expect(omega('Scout', '{}')).rejects.toThrow()
@@ -73,6 +101,22 @@ test('sorts publisher labels alphabetically across case', () => {
   const output = report([], [{ ...job, publisher: 'Zulu' }, { ...job, publisher: 'alpha' }])
   expect(output).toMatch(/alpha[\s\S]*Zulu/)
 })
+test('timeline uses real drops, recovery, blocked gate and replay counts', () => {
+  const entries = [
+    ['session/1', 1], ['session/2', 2], ['done/0/sample/0', {}], ['probing/0/sample/0/2', 'sample'],
+    ['probe/0/sample/0', { id: 'sample', sweep: 0, error: 'HTTP 500', findings: [] }],
+    ['probe/1/sample/0', { id: 'sample', sweep: 1, error: '', findings: [] }],
+    ['repair/sample/gate', 'BLOCKED']
+  ] as const
+  const page = html('Shift', entries.map(([key, value]) => ({ key, value, et: '', utc: new Date().toISOString() })))
+  expect(page).toMatch(/Sweep 1.*Sweep 2/)
+  expect(page).toMatch(/Flagged.*↗ Back/)
+  expect(page).toContain('BLOCKED')
+  expect(page).toContain('1 repeated finished probes')
+  expect(page).not.toContain('0 repeated finished probes')
+  expect(html('Empty')).toContain('NOT RUN')
+})
+
 test('unique endpoints and escaped report', () => {
   expect(new Set(manifest.map(j => j.publisher)).size).toBeGreaterThanOrEqual(50)
   expect(new Set(manifest.map(j => j.url)).size).toBe(manifest.length)

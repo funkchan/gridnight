@@ -1,6 +1,6 @@
 # Gridnight
 
-Gridnight checks 59 public GIS datasets from 56 publishers while you sleep. The morning digest separates outages, contract drift, stale data, recovered incidents and proposed repairs. It never merges code.
+Gridnight checks 77 public GIS datasets from 68 publishers while you sleep. The morning digest separates outages, contract drift, stale data, recovered incidents and proposed repairs. It never merges code.
 
 ## Run on funk@nix
 
@@ -43,7 +43,7 @@ npm start -- --shift-hours 6
 npm start -- --mode=live --shift-hours 6 --shift-id overnight
 ```
 
-Timed shifts default to live and can push dedicated repair branches and open PRs. Six hourly sweeps produce 354 baseline probes plus retries and verification. The scheduler spaces work within each pass, defers transient 429, 5xx and network errors for 30 then 60 seconds, and finishes outstanding checks even if a sweep overruns. It honors a global two-second minimum between normal requests. For a network-only rehearsal use `npm start -- --mode=dry-run --shift-hours 0.1 --shift-id rehearsal`.
+Timed shifts default to live and can push dedicated repair branches and open PRs. Six hourly sweeps produce 462 baseline probes plus retries and verification. The scheduler spaces work within each pass, defers transient 429, 5xx and network errors for 30 then 60 seconds, and finishes outstanding checks even if a sweep overruns. It honors a global two-second minimum between normal requests. For a network-only rehearsal use `npm start -- --mode=dry-run --shift-hours 0.1 --shift-id rehearsal`.
 
 - Follow `tail -f runs/overnight.log`. The matching JSONL has UTC, Eastern local time, checkpoint key and payload. Eastern time follows daylight saving automatically.
 - Open `runs/morning-report.html` or read `runs/morning-report.md`. Both update after each sweep and at exit. After shutdown, `npm run report -- --shift-id overnight` regenerates the digest. The common digest names are overwritten by later shifts. Preserve the evidence before another run.
@@ -71,13 +71,13 @@ SQLite commits a unique key for each sweep, dataset, attempt and stage with FULL
 Gridnight uses the [Omega cookbook](https://docs.futureagi.com/docs/omega/cookbook/) patterns for checkpointed work, triage, planner/solver/verifier and CLI workers (39, 45, 46, 52). Each role calls the real Omega TypeScript runAgent runtime in live mode. Gridnight owns the SQLite workflow, scheduling and verification.
 
 - **Scout** receives deterministic observations on each dataset. **Diagnoser** plans a regression test for drift.
-- **Repairer** briefs Tirion only for unambiguous case changes, same-origin path moves or an incorrect ArcGIS output projection parameter. Ambiguous renames, unexpected coordinates, upstream failures and stale vintages stay in the human queue. The crew also reads up to 50 open Sonar issues and selects the first eligible source issue per shift.
+- **Repairer** briefs Tirion for unambiguous case changes, validated alternate GeoJSON MIME labels, same-origin path moves, an incorrect ArcGIS output projection parameter or a stale local catalog timestamp. `docs/catalog-health.json` starts with the USGS generation time recorded in the preview. Refresh only when a valid, fresh feed is at least one hour newer. Never extend an SLA to hide a stale feed. Ambiguous renames, unexpected coordinates, upstream failures and stale vintages stay in the human queue. The crew also reads up to 50 open Sonar issues and selects the first eligible source issue per shift.
 - A separate headless Tirion worker writes a scoped change and new test in a dedicated worktree. Its own SQLite transaction serializes restarts. The controller validates paths and pin contents, runs npm ci, checks and LCOV, waits for SonarScanner's quality gate, then pushes the scanned SHA and opens a PR. A failed or unavailable scanner blocks publication. Existing PRs are checked before creation. A subsequent real probe tests the proposed pin. That result does not imply deployment.
 - **Reporter** supplies a headline. Deterministic counts and failure history stay visible if inference fails. Provider timeouts and unconfirmed external changes need human review. SQLite cannot atomically commit a remote operation. An in-flight request can repeat before its receipt is committed.
 
 ## Data and evidence
 
-The layer inventory in src/layers.ts records public ArcGIS layer URLs and advertised attributes. src/manifest.ts also includes Census 2020 county boundaries, NYC and Chicago Socrata, USGS earthquakes and two Protomaps archives. These are monitoring targets. Accessibility varies by host. GeoJSON checks sample the first feature, validate coordinates, rings, fields and CRS, and treat missing CRS as CRS84. PMTiles checks require a 206 range response and validate the v3 header, bounds and zoom order. Age uses Last-Modified or feed generation time against a per-dataset SLA. Unknown age is reported separately. A recent HTTP timestamp does not certify the underlying survey vintage.
+The layer inventory in src/layers.ts records public ArcGIS layer URLs and advertised attributes. src/manifest.ts adds 15 Cairt parcel sources, FEMA flood zones, two current TIGER layers, Census 2020 county boundaries, NYC and Chicago Socrata, USGS earthquakes and two Protomaps archives. These are monitoring targets. Accessibility varies by host. GeoJSON checks sample the first feature, validate coordinates, rings, fields and CRS, and treat missing CRS as CRS84. PMTiles checks require a 206 range response and validate the v3 header, bounds and zoom order. Age uses Last-Modified or feed generation time against a per-dataset SLA. Unknown age is reported separately. A recent HTTP timestamp does not certify the underlying survey vintage.
 
 ## AI disclosure and quality
 
