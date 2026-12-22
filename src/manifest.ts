@@ -59,8 +59,8 @@ export const manifest: Dataset[] = [
     url: 'https://r2-public.protomaps.com/protomaps-sample-datasets/cb_2018_us_zcta510_500k.pmtiles'
   },
   {
-    ...standard, id: 'basemap', name: 'Basemap v4', region: 'Global', publisher: 'Protomaps',
+    ...standard, id: 'basemap', name: 'Florence vector basemap', region: 'IT', publisher: 'Protomaps',
     protocol: 'PMTiles', fields: [], expectedGeometryType: 'Tile pyramid', freshnessSlaDays: 3650,
-    url: 'https://demo-bucket.protomaps.com/v4.pmtiles'
+    url: 'https://pmtiles.io/protomaps(vector)ODbL_firenze.pmtiles'
   }
 ]

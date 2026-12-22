@@ -31,7 +31,7 @@ export const layers = [
   ["MT DNRC", "Counties", "NAME", "https://gis.dnrc.mt.gov/arcgis/rest/services/BOG/DataMiner/FeatureServer/1"],
   ["ID Water Resources", "Counties", "CountyName", "https://gis.idwr.idaho.gov/hosting/rest/services/Reference/Counties/MapServer/0"],
   ["NV DEP", "Counties", "NAME", "https://ndep-emap.ndep.nv.gov/arcgis/rest/services/Reference/Counties_Only_reference/MapServer/0"],
-  ["HI Geodata", "Hawaii County Parcels", "TMK", "https://geodata.hawaii.gov/arcgis/rest/services/ParcelsZoning/MapServer/5"],
+  ["HI Geodata", "Hawaii County Parcels", "tmk", "https://geodata.hawaii.gov/arcgis/rest/services/ParcelsZoning/MapServer/5"],
   ["AK Commerce", "ANLPAC, Alaska Native Language Boundaries", "LanguageName", "https://maps.commerce.alaska.gov/server/rest/services/ANLPAC/Alaska_Native_Languages_Boundaries/MapServer/0"],
   ["WA King County", "Countywide growth pattern", "PATTERN", "https://gismaps.kingcounty.gov/imagery/rest/services/Planning/KingCo_Planning/MapServer/5"],
   ["CA LA County", "eGIS_Boundaries_Political.EGIS.DPW_COUNTY_BOUNDARY", "NAME", "https://dpw.gis.lacounty.gov/dpw/rest/services/PW_Open_Data/MapServer/13"],
@@ -50,5 +50,5 @@ export const layers = [
   ["US BLM", "BOC National County Boundaries Map Service", "NAME", "https://gis.blm.gov/natlprograms/rest/services/admin_boundaries/BOC_Natl_CountyBoundaries/MapServer/0"],
   ["US EPA", "County Boundaries", "NAME", "https://geopub.epa.gov/ArcGIS/rest/services/NEPmap/context/MapServer/5"],
   ["US NPS", "National Register of Historic Places Polygons", "RESNAME", "https://mapservices.nps.gov/arcgis/rest/services/cultural_resources/nrhp_locations/MapServer/1"],
-  ["US FEMA", "Designated Counties - General", "NAME", "https://gis.fema.gov/arcgis/rest/services/FEMA/DECS_ALL/MapServer/0"]
+  ["US FEMA", "Designated Counties - General", "name", "https://gis.fema.gov/arcgis/rest/services/FEMA/DECS_ALL/MapServer/0"]
 ] as const

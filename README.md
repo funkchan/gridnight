@@ -19,14 +19,14 @@ Quick defaults to dry-run. It makes real public HTTP requests, one pass at two-s
 ### Connected preflight
 
 1. Set up the public repository and a committed base. Verify SSH or HTTPS push access for feature branches and run `gh auth login` and `gh auth status`. Configure Git author identity. The live runner checks that origin is funkchan/gridnight and remote main exists.
-2. Import the project in SonarQube Cloud. Confirm the organization **funkchan** and key **funkchan_gridnight**. Enable branch analysis. Supply SONAR_TOKEN for issue reads and analysis through the runner's secret manager and the Actions secret. Use the EU cloud endpoint below. Require the **Quality / gate** status on main, require PRs and disable direct pushes and bypasses. The workflow cannot change repository protections.
+2. Import the project in SonarQube Cloud. Confirm the organization **funkchan** and key **funkchan_gridnight**. Enable branch analysis. Supply SONAR_TOKEN for issue reads and analysis through the runner's secret manager and the Actions secret. Set SONAR_HOST_URL to https://sonarqube.us (US) or https://sonarcloud.io (EU). Actions defaults to US; set the repository variable SONAR_HOST_URL to https://sonarcloud.io for EU. Require the **Quality / gate** status on main, require PRs and disable direct pushes and bypasses. The workflow cannot change repository protections.
 3. Install and authenticate [Sonar Tirion](https://www.tirioncode.com/reference/automate/headless/). Authorize scoped local editing and verify the configured provider can answer a headless prompt. Interactive permission requests fail closed. Install sonar-scanner on PATH.
 4. Inject OPENAI_API_KEY and SONAR_TOKEN without placing their values in Git or shell history. The [Omega SDK](https://docs.futureagi.com/docs/omega/integrations/models/openai) reads OPENAI_API_KEY directly. The optional runtime install is pinned separately so offline checks need no provider packages. Repeat after npm ci.
 
 ```sh
 npm run setup:omega
 export OMEGA_MODEL=openai:gpt-4o-mini
-export SONAR_HOST_URL=https://sonarcloud.io
+export SONAR_HOST_URL=https://sonarqube.us
 tirion --prompt "Reply ready without editing files" --prompt-permission-mode fail-on-ask
 npm run preflight
 ```

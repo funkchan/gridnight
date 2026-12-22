@@ -1,6 +1,8 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { Journal, redact } from '../src/journal.ts'
@@ -91,7 +93,15 @@ test('GIS envelopes, freshness, range, geometry and safe fixes', async () => {
   header[100] = 5
   await assert.rejects(scout(tile, range), /zoom/)
   header[101] = 12
-  assert.deepEqual(await scout(tile, range), [])
+  const archives = manifest.filter(j => j.protocol === 'PMTiles')
+  assert.deepEqual(archives.map(j => j.id), ['zip', 'basemap'])
+  for (const archive of archives) {
+    assert.deepEqual(await scout(archive, async (url, options) => {
+      assert.equal(url, archive.url)
+      assert.equal(new Headers(options?.headers).get('range'), 'bytes=0-126')
+      return range()
+    }), [])
+  }
   await assert.rejects(scout(tile, async () => new Response('ignored')), /range/)
   const data = {
     type: 'FeatureCollection', features: [{
@@ -152,7 +162,20 @@ test('provider, issue reader, CLI credentials and preflight', async () => {
   const read = () => issues(async () => Response.json({ issues: [{ key: 'x' }] }))
   assert.equal((await read())[0]?.key, 'x')
   await assert.rejects(issues(async () => new Response(null, { status: 401 })))
-  await preflight((_, args) => args[0] === 'remote' ? 'git@github.com:funkchan/gridnight.git' : '', run, read)
+  const git = (_: string, args: string[]) => args[0] === 'remote' ? 'git@github.com:funkchan/gridnight.git' : ''
+  for (const host of ['https://sonarcloud.io', 'https://sonarqube.us']) {
+    process.env.SONAR_HOST_URL = host
+    let requested = ''
+    await preflight(git, run, () => issues(async url => {
+      requested = String(url)
+      return Response.json({ issues: [] })
+    }))
+    assert.equal(requested, host + '/api/issues/search?componentKeys=funkchan_gridnight&resolved=false&ps=50')
+  }
+  process.env.SONAR_HOST_URL = 'https://sonarqube.us.example.org'
+  await assert.rejects(issues(async () => assert.fail('unexpected credential disclosure')), /SONAR_HOST_URL/)
+  await assert.rejects(preflight(git, run, read), /SONAR_HOST_URL/)
+  process.env.SONAR_HOST_URL = 'https://sonarqube.us'
   await assert.rejects(preflight(() => { throw new Error() }, async () => { throw new Error() }, async () => { throw new Error() }), /unavailable/)
 })
 
@@ -166,6 +189,12 @@ test('independent worker receipt survives controller restart', async t => {
   assert.equal(worker(path, 'resume', runner).body, 'repair description')
   assert.equal(calls, 1)
   assert.equal(worker('state/failed.db', 'fail', () => { throw new Error() }).ok, false)
+  mkdirSync('state/repair-test')
+  worker('state/repair-test.worker.db', 'first', () => 'worktree receipt')
+  const script = fileURLToPath(new URL('../src/worker.ts', import.meta.url))
+  assert.equal(execFileSync(process.execPath, [script, resolve(path)], {
+    cwd: 'state/repair-test', input: 'resume', encoding: 'utf8'
+  }), 'worktree receipt')
 })
 
 test('six-hour virtual clock never spins or replays a completed sweep', async t => {

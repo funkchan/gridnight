@@ -1,6 +1,12 @@
 import { DatabaseSync } from 'node:sqlite'
 import { appendFileSync, renameSync, writeFileSync } from 'node:fs'
 
+export function shiftId(value: string) {
+  const id = /^[a-zA-Z0-9_-]{1,64}$/.exec(value)?.[0]
+  if (!id || id === 'gridnight') throw new Error('Invalid shift id')
+  return id
+}
+
 export function publish(path: string, body: string) {
   writeFileSync(path + '.tmp', body)
   renameSync(path + '.tmp', path)
@@ -31,7 +37,8 @@ export class Journal {
   events = new Map<string, Entry>()
   clock = Date.now
 
-  constructor(id: string) {
+  constructor(value: string) {
+    const id = shiftId(value)
     this.path = 'runs/' + id
     this.db = new DatabaseSync('state/' + id + '.db')
     try {

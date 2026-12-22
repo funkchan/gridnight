@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { manifest } from '../src/manifest.ts'
 import { scout, differ } from '../src/scout.ts'
 import { omega } from '../src/crew.ts'
-import { html } from '../src/report.ts'
+import { html, report } from '../src/report.ts'
+import { Journal } from '../src/journal.ts'
 
 const job = manifest[0]!
 const feature = {
@@ -43,10 +44,16 @@ test.each(['probe', 'diagnose', 'repair'])('SIGKILL during %s rolls back torn wr
 test('checks HTTPS, MIME, redirect, HTTP errors and GeoJSON', async () => {
   const mock = (status: number, mime = 'application/geo+json') => async () => new Response(JSON.stringify(data), { status, headers: { 'content-type': mime } })
   expect(await scout(job, mock(200))).toEqual([])
+  expect(await scout(job, mock(200, 'application/vnd.geo+json; charset=utf-8'))).toEqual([])
   expect(await scout(job, mock(301))).toMatchObject([{ kind: 'redirect' }])
   expect(await scout(job, mock(200, 'text/html'))).toMatchObject([{ kind: 'content-type' }])
   await expect(scout(job, mock(429))).rejects.toThrow('429')
   await expect(scout({ ...job, url: 'http://example.org' })).rejects.toThrow('HTTPS')
+})
+test.each([['hi-geodata', 'tmk'], ['us-fema', 'name']] as const)('matches lowercase fields for %s', (id, key) => {
+  const layer = manifest.find(j => j.id === id)!
+  expect(differ(layer, { ...data, features: [{ ...feature, properties: { [key]: 'sample' } }] })).toEqual([])
+  expect(differ(layer, { ...data, features: [{ ...feature, properties: {} }] })).toMatchObject([{ kind: 'schema', expected: [key] }])
 })
 test('distinguishes bad geometry, schema, CRS, stale and wrong county', () => {
   expect(() => differ(job, { type: 'error' })).toThrow()
@@ -58,6 +65,13 @@ test('distinguishes bad geometry, schema, CRS, stale and wrong county', () => {
 test('live providers cannot silently echo', async () => {
   vi.stubEnv('OMEGA_MODEL', 'echo')
   await expect(omega('Scout', '{}')).rejects.toThrow()
+})
+test.each(['../escape', 'file:db?mode=memory', 'gridnight', 'a'.repeat(65)])('rejects unsafe journal id %s', id => {
+  expect(() => new Journal(id)).toThrow('Invalid shift id')
+})
+test('sorts publisher labels alphabetically across case', () => {
+  const output = report([], [{ ...job, publisher: 'Zulu' }, { ...job, publisher: 'alpha' }])
+  expect(output).toMatch(/alpha[\s\S]*Zulu/)
 })
 test('unique endpoints and escaped report', () => {
   expect(new Set(manifest.map(j => j.publisher)).size).toBeGreaterThanOrEqual(50)

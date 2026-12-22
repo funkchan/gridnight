@@ -43,9 +43,16 @@ export function command(program: string, args: string[], cwd = process.cwd()) {
   }
 }
 
+export function sonarHost() {
+  const host = process.env.SONAR_HOST_URL
+  if (host !== 'https://sonarcloud.io' && host !== 'https://sonarqube.us')
+    throw new Error('Set SONAR_HOST_URL to https://sonarcloud.io or https://sonarqube.us')
+  return host
+}
+
 export interface Issue { key: string; component: string; rule: string; message: string }
 export async function issues(request = fetch): Promise<Issue[]> {
-  const url = 'https://sonarcloud.io/api/issues/search?componentKeys=funkchan_gridnight&resolved=false&ps=50'
+  const url = sonarHost() + '/api/issues/search?componentKeys=funkchan_gridnight&resolved=false&ps=50'
   const res = await request(url, {
     headers: { Authorization: 'Bearer ' + process.env.SONAR_TOKEN },
     redirect: 'error', signal: AbortSignal.timeout(15000)
@@ -59,7 +66,7 @@ export interface Task { id: string; brief: string; pin?: Dataset; issue?: Issue 
 function launchWorker(cwd: string, prompt: string) {
   const worker = fileURLToPath(new URL('./worker.ts', import.meta.url))
   try {
-    return execFileSync(process.execPath, [worker, cwd + '.worker.db'], {
+    return execFileSync(process.execPath, [worker], {
       cwd, input: prompt, encoding: 'utf8', timeout: 650000, stdio: ['pipe', 'pipe', 'ignore']
     })
   } catch { throw new Error('Tirion worker failed or timed out') }

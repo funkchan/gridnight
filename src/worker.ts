@@ -26,7 +26,8 @@ export function worker(path: string, prompt: string, run = command) {
 }
 
 if (pathToFileURL(process.argv[1]!).href === import.meta.url) {
-  const result = worker(process.argv[2]!, readFileSync(0, 'utf8'))
+  // Keep the receipt beside the repair worktree, never at a CLI-supplied path.
+  const result = worker(process.cwd() + '.worker.db', readFileSync(0, 'utf8'))
   if (!result.ok) process.exitCode = 1
   else process.stdout.write(result.body)
 }

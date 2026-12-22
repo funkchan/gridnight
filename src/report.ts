@@ -7,7 +7,7 @@ function summary(r: Result) {
   return r.error || r.findings.map(f => f.kind + ' expected ' + JSON.stringify(f.expected) + ' received ' + JSON.stringify(f.observed)).join(' / ')
 }
 function table(plan: Dataset[], first: Map<string, Result>, now: Map<string, Result>, field: 'publisher' | 'protocol') {
-  const labels = [...new Set(plan.map(j => j[field]))].sort()
+  const labels = [...new Set(plan.map(j => j[field]))].sort((a, b) => a.localeCompare(b, 'en'))
   return ['~~~', field.padEnd(28) + ' Start   Now   Delta', ...labels.map(label => {
     const group = plan.filter(j => j[field] === label)
     const count = (map: Map<string, Result>) => group.filter(j => map.has(j.id) && healthy(map.get(j.id)!)).length

@@ -92,7 +92,7 @@ export async function scout(job: Dataset, request = fetch, onTimestamp?: (iso: s
     await checkRange(res)
   } else {
     const mime = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-    if (!mime || !['application/json', 'application/geo+json', 'application/geojson', 'text/plain'].includes(mime))
+    if (!mime || !['application/json', 'application/geo+json', 'application/vnd.geo+json', 'application/geojson', 'text/plain'].includes(mime))
       return [{ kind: 'content-type', expected: 'GeoJSON', observed: mime ?? 'missing' }]
     const data = await res.json() as Collection
     findings = differ(job, data)
