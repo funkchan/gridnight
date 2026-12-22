@@ -1,0 +1,183 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
+import { Journal, redact } from '../src/journal.ts'
+import { Shift } from '../src/shift.ts'
+import { manifest } from '../src/manifest.ts'
+import { command, issues, omega, repair, type Task } from '../src/crew.ts'
+import { scout } from '../src/scout.ts'
+import { correction } from '../src/pins.ts'
+import { preflight } from '../src/preflight.ts'
+
+const job = manifest[0]!
+function setup(t: TestContext) {
+  const root = process.cwd()
+  const dir = mkdtempSync(resolve(tmpdir(), 'gridnight-'))
+  process.chdir(dir)
+  mkdirSync('runs')
+  mkdirSync('state')
+  const db = new Journal('test')
+  t.after(() => {
+    db.db.close()
+    process.chdir(root)
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return db
+}
+
+test('two sweeps, retries, handoffs, verified PR, no replay', async t => {
+  const db = setup(t)
+  const plan = manifest.slice(0, 5)
+  const shift = new Shift(db, plan, { live: true, hours: 1.5 })
+  let ms = Date.now()
+  db.clock = () => ms
+  shift.wait = async delay => { ms += delay }
+  shift.readIssues = async () => [{ key: 'test', component: 'funkchan_gridnight:src/scout.ts', message: 'issue', rule: 'typescript' }]
+  shift.agent = async role => role + ' reviewed'
+  let probes = 0
+  shift.probe = async j => {
+    probes++
+    if (probes === 1) throw new Error('HTTP 503')
+    if (probes === 2) throw new Error('timeout')
+    if (probes === 4) return [{ kind: 'schema', expected: ['NAME'], observed: ['name', 'GEOID'] }]
+    if (probes === 5) return [{ kind: 'crs', expected: 4326, observed: 3857 }]
+    if (probes === 6) throw new Error('HTTP 404')
+    if (j.id === plan[1]?.id) assert.ok(j.fields.includes('name'))
+    return []
+  }
+  shift.fix = (_, task) => {
+    if (task.issue) throw new Error('gate rejected')
+    return 'https://github.com/funkchan/gridnight/pull/1'
+  }
+  const output = await shift.run()
+  assert.match(output, /subsequent probe passed/)
+  assert.match(output, /timeout/)
+  assert.match(output, /HTTP 503/)
+  assert.match(output, /gate rejected/)
+  assert.equal(probes, 13)
+  assert.equal(db.events.get('end')?.value, 2)
+  assert.equal(Date.parse(db.events.get('probe/0/37183/2')!.utc) - Date.parse(db.events.get('probe/0/37183/0')!.utc), 90000)
+  await shift.run()
+  assert.equal(probes, 13)
+  assert.throws(() => new Journal('test'), /locked/)
+  assert.throws(() => db.save('end', 2))
+  await assert.rejects(new Shift(db, plan, { live: false, hours: 0 }).run(), /original mode/)
+  assert.match(readFileSync('runs/test.jsonl', 'utf8'), /"et":/)
+})
+
+test('offline CLI report and strict option parsing', async t => {
+  setup(t)
+  process.argv.push('--report')
+  t.after(() => { process.argv.pop() })
+  const { options } = await import('../src/main.ts')
+  assert.match(readFileSync('runs/morning-report.md', 'utf8'), /59 unchecked/)
+  assert.equal(options(['--quick']).live, false)
+  assert.equal(options(['--shift-hours', '6']).live, true)
+  assert.throws(() => options(['--shift-id', '../bad']))
+  assert.throws(() => options(['--shift-hours', 'NaN']))
+})
+
+test('GIS envelopes, freshness, range, geometry and safe fixes', async () => {
+  const header = Buffer.alloc(127)
+  const tile = manifest.at(-1)!
+  const range = async () => new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-126/500' } })
+  await assert.rejects(scout(tile, range), /header/)
+  header.write('PMTiles')
+  header[7] = 3
+  await assert.rejects(scout(tile, range), /bounds/)
+    ;[-81, 35, -80, 36].forEach((v, i) => header.writeInt32LE(v * 1e7, 102 + i * 4))
+  header[100] = 5
+  await assert.rejects(scout(tile, range), /zoom/)
+  header[101] = 12
+  assert.deepEqual(await scout(tile, range), [])
+  await assert.rejects(scout(tile, async () => new Response('ignored')), /range/)
+  const data = {
+    type: 'FeatureCollection', features: [{
+      properties: { GEOID: 'wrong', VINTAGE: 1999 },
+      geometry: { type: 'Polygon', coordinates: [[[-80, 35], [-81, 36], [-80, 36], [-80, 35]]] }
+    }],
+    crs: { properties: { name: 'EPSG:3857' } }, metadata: { generated: 1 }
+  }
+  const findings = await scout(job, async () => Response.json(data))
+  assert.deepEqual(findings.map(f => f.kind), ['schema', 'identity', 'crs', 'stale', 'stale'])
+  await assert.rejects(scout(job, async () => Response.json({ error: { code: 403 } })))
+  await assert.rejects(scout(job, async () => new Response(null, { status: 404 })))
+  assert.equal((await scout(job, async () => new Response('bad', { headers: { 'content-type': 'text/html' } })))[0]?.kind, 'content-type')
+  const redirect = await scout(job, async () => new Response(null, { status: 301, headers: { location: '/new' } }))
+  assert.ok(correction(job, redirect)?.url.includes('/new?'))
+  assert.equal(correction(job, [{ ...redirect[0]!, observed: 'https://example.com/' }]), undefined)
+  const wrong = { ...manifest[3]!, url: 'https://example.org/?outSR=3857' }
+  assert.equal(correction(wrong, [findings[2]!])?.url, 'https://example.org/?outSR=4326')
+})
+
+for (const fail of [true, false]) test('gate enforces publication order and replay safety ' + fail, t => {
+  const db = setup(t)
+  const task: Task = { id: job.id, brief: 'case correction', pin: job }
+  const calls: string[] = []
+  let committed = false
+  const runner = (program: string, args: string[]) => {
+    const op = program + ' ' + args[0]
+    calls.push(op)
+    if (program === 'sonar-scanner' && fail) throw new Error('gate red')
+    if (op === 'git rev-parse') return committed ? 'patched' : 'base'
+    if (op === 'git branch') return 'tirion/gridnight-' + job.id + '-base'
+    if (op === 'git commit') committed = true
+    if (op === 'git diff') return args.includes('--diff-filter=A') ? 'tests/change.test.ts' : 'src/pins.json\ntests/change.test.ts'
+    if (op === 'git show') return args[1]?.startsWith(':') ? JSON.stringify({ [job.id]: job }) : '{}'
+    if (op === 'gh pr' && args[1] === 'create') return 'https://github.com/funkchan/gridnight/pull/123'
+    return ''
+  }
+  const act = () => repair(db, task, runner, (_, prompt) => runner('tirion', ['--prompt', prompt]))
+  if (fail) assert.throws(act, /BLOCKED/)
+  else assert.match(act(), /pull\/123/)
+  if (fail) assert.throws(act, /BLOCKED/)
+  else assert.match(act(), /pull\/123/)
+  assert.equal(calls.filter(c => c === 'tirion --prompt').length, 1)
+  assert.equal(calls.filter(c => c === 'git push').length, fail ? 0 : 1)
+  assert.equal(calls.filter(c => c === 'gh pr').length, fail ? 0 : 2)
+})
+
+test('provider, issue reader, CLI credentials and preflight', async () => {
+  process.env.OMEGA_MODEL = 'openai:fixture'
+  process.env.OPENAI_API_KEY = 'fixture-only'
+  process.env.SONAR_TOKEN = 'fixture-only'
+  process.env.SONAR_HOST_URL = 'https://sonarcloud.io'
+  assert.equal(redact('fixture-only'), '[redacted]')
+  assert.equal(command(process.execPath, ['-p', 'typeof process.env.SONAR_TOKEN']), 'undefined')
+  assert.throws(() => command('missing-gridnight-command', ['--version']), /failed/)
+  const run = async () => omega('Scout', 'ready', { runAgent: async spec => ({ content: spec.name }) })
+  assert.equal(await run(), 'Scout')
+  const read = () => issues(async () => Response.json({ issues: [{ key: 'x' }] }))
+  assert.equal((await read())[0]?.key, 'x')
+  await assert.rejects(issues(async () => new Response(null, { status: 401 })))
+  await preflight((_, args) => args[0] === 'remote' ? 'git@github.com:funkchan/gridnight.git' : '', run, read)
+  await assert.rejects(preflight(() => { throw new Error() }, async () => { throw new Error() }, async () => { throw new Error() }), /unavailable/)
+})
+
+test('independent worker receipt survives controller restart', async t => {
+  setup(t)
+  const { worker } = await import('../src/worker.ts')
+  const path = 'state/job.db'
+  let calls = 0
+  const runner = () => { calls++; return 'repair description' }
+  assert.equal(worker(path, 'first', runner).body, 'repair description')
+  assert.equal(worker(path, 'resume', runner).body, 'repair description')
+  assert.equal(calls, 1)
+  assert.equal(worker('state/failed.db', 'fail', () => { throw new Error() }).ok, false)
+})
+
+test('six-hour virtual clock never spins or replays a completed sweep', async t => {
+  const db = setup(t)
+  const shift = new Shift(db, manifest.slice(0, 3), { live: false, hours: 6 })
+  const start = Date.now()
+  let ms = start
+  db.clock = () => ms
+  shift.wait = async n => { ms += n }
+  shift.probe = async () => []
+  await shift.run()
+  assert.equal(db.events.get('end')?.value, 6)
+  assert.ok(ms - start >= 21600000)
+  assert.equal([...db.events.keys()].filter(k => k.startsWith('done/')).length, 18)
+})

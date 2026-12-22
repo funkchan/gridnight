@@ -1,0 +1,7 @@
+node_modules/
+coverage/
+state/
+runs/*
+.omega/
+.scannerwork/
+.env*
