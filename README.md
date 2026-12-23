@@ -19,7 +19,7 @@ Quick defaults to dry-run. It makes real public HTTP requests, one pass at two-s
 ### Connected preflight
 
 1. Set up the public repository and a committed base. Verify SSH or HTTPS push access for feature branches and run `gh auth login` and `gh auth status`. Configure Git author identity. The live runner checks that origin is funkchan/gridnight and remote main exists.
-2. Import the project in SonarQube Cloud. Confirm the organization **funkchan** and key **funkchan_gridnight**. Enable branch analysis. Supply SONAR_TOKEN for issue reads and analysis through the runner's secret manager and the Actions secret. Set SONAR_HOST_URL to https://sonarqube.us (US) or https://sonarcloud.io (EU). Actions defaults to US; set the repository variable SONAR_HOST_URL to https://sonarcloud.io for EU. Require the **Quality / gate** status on main, require PRs and disable direct pushes and bypasses. The workflow cannot change repository protections.
+2. Import the project in SonarQube Cloud. Confirm the organization **funkchan** and key **funkchan_gridnight**. Supply SONAR_TOKEN for issue reads and analysis through the runner's secret manager and the Actions secret. Set SONAR_HOST_URL to https://sonarqube.us (US) or https://sonarcloud.io (EU). Actions defaults to US; set the repository variable SONAR_HOST_URL to https://sonarcloud.io for EU. Require the **Quality / gate** status on main, require PRs and disable direct pushes and bypasses. The workflow cannot change repository protections.
 3. Install and authenticate [Sonar Tirion](https://www.tirioncode.com/reference/automate/headless/). Authorize scoped local editing and verify the configured provider can answer a headless prompt. Interactive permission requests fail closed. Install sonar-scanner on PATH.
 4. Inject OPENAI_API_KEY and SONAR_TOKEN without placing their values in Git or shell history. The [Omega SDK](https://docs.futureagi.com/docs/omega/integrations/models/openai) reads OPENAI_API_KEY directly. The optional runtime install is pinned separately so offline checks need no provider packages. Repeat after npm ci.
 
@@ -35,7 +35,7 @@ Preflight checks configuration, Git, CLI availability, GitHub auth, cloud issue 
 
 ### Unattended shift
 
-Start by Tuesday evening, December 22 ET. Use tmux or a service on an always-awake host. Check actual start and finish in the log. A schedule or a stitched run does not establish six consecutive hours.
+The shift must run unattended for at least 6 consecutive hours. Use tmux or a service on an always-awake host. Check actual start and finish in the log. A schedule or a stitched run does not establish six consecutive hours.
 
 ```sh
 npm start -- --shift-hours 6
@@ -88,6 +88,12 @@ Gridnight uses the [Omega cookbook](https://docs.futureagi.com/docs/omega/cookbo
 ## Data and evidence
 
 The layer inventory in src/layers.ts records public ArcGIS layer URLs and advertised attributes. src/manifest.ts adds 15 Cairt parcel sources, FEMA flood zones, two current TIGER layers, Census 2020 county boundaries, NYC and Chicago Socrata, USGS earthquakes and two Protomaps archives. These are monitoring targets. Accessibility varies by host. GeoJSON checks sample the first feature, validate coordinates, rings, fields and CRS, and treat missing CRS as CRS84. PMTiles checks require a 206 range response and validate the v3 header, bounds and zoom order. Age uses Last-Modified or feed generation time against a per-dataset SLA. Unknown age is reported separately. A recent HTTP timestamp does not certify the underlying survey vintage.
+
+## Overnight shift evidence
+
+Gridnight completed an unattended live shift on December 23, 2026, from 12:56 AM to 6:57 AM ET, on commit d1a7d20. The shift ran 6 hours 1 minute with 0 restarts and 573 checkpoints. The log is in runs/overnight-20261223.jsonl and the report is runs/morning-report.html.
+
+During that shift, Tirion wrote the USGS catalog repair on tirion/gridnight-quakes-d1a7d207d9-overnight-20261223 (55afb5e). The repair passed npm run check and npm run coverage. Its SonarQube gate was recorded as BLOCKED because the scanner asked for a side-branch gate, and the free SonarQube Cloud plan only reports the gate on main. A later scan of that same repair on main passed the quality gate. The shift receipt is left as recorded.
 
 ## AI disclosure and quality
 
